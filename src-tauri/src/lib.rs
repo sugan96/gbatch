@@ -1,13 +1,19 @@
 use futures_util::StreamExt;
+use lazy_static::lazy_static;
 use log::{error, info};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Instant;
 use tauri::Emitter;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
+use tokio::sync::RwLock;
 
 const RCLONE_VERSION: &str = "v1.69.0";
 
@@ -86,6 +92,78 @@ pub struct RemoteInfo {
 pub struct SharedDrive {
     pub id: String,
     pub name: String,
+}
+
+// ============================================================================
+// Download Feature Types
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadRequest {
+    pub id: String,
+    pub source_remote: String,
+    pub source_path: String,
+    pub destination_path: String,
+    pub is_dir: bool,
+    pub drive_type: String,
+    pub shared_drive_id: Option<String>,
+    pub total_size: u64, // Known size from file listing
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadSettings {
+    pub skip_existing: bool,
+    pub verify_after_download: bool,
+    pub bandwidth_limit: Option<String>,
+    pub retry_count: u32,
+    pub retry_delay: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferProgress {
+    pub id: String,
+    pub bytes_transferred: u64,
+    pub total_bytes: u64,
+    pub speed_bytes_per_sec: u64,
+    pub eta: Option<String>,
+    pub percentage: f64,
+    pub files_transferred: u32,
+    pub total_files: u32,
+    pub current_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferComplete {
+    pub id: String,
+    pub success: bool,
+    pub error: Option<String>,
+    pub bytes_transferred: u64,
+    pub files_transferred: u32,
+    pub duration_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifyResult {
+    pub id: String,
+    pub success: bool,
+    pub matched: u32,
+    pub mismatched: u32,
+    pub missing: u32,
+    pub errors: Vec<String>,
+}
+
+// Process state for managing downloads
+struct DownloadProcess {
+    #[allow(dead_code)]
+    id: String,
+    child: Child,
+    paused: bool,
+}
+
+type DownloadProcessMap = Arc<RwLock<HashMap<String, DownloadProcess>>>;
+
+lazy_static! {
+    static ref DOWNLOAD_PROCESSES: DownloadProcessMap = Arc::new(RwLock::new(HashMap::new()));
 }
 
 fn get_rclone_dir() -> Result<PathBuf, RcloneError> {
@@ -571,8 +649,569 @@ async fn list_shared_with_me(remote: String, path: String) -> Result<Vec<DriveFi
         .map_err(|e| RcloneError::ExecutionFailed(format!("Failed to parse file list: {}", e)))
 }
 
+// ============================================================================
+// Download Feature Commands
+// ============================================================================
+
+/// Parse size string like "1.234 GiB" to bytes using bytesize crate
+fn parse_rclone_size(value: &str, unit: &str) -> u64 {
+    // bytesize expects formats like "1.5GiB" or "100MB" (no space)
+    let size_str = format!("{}{}", value, unit);
+    size_str
+        .parse::<bytesize::ByteSize>()
+        .map(|b| b.as_u64())
+        .unwrap_or(0)
+}
+
+/// Format ETA seconds into human-readable string
+fn format_eta(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{}s", seconds)
+    } else if seconds < 3600 {
+        format!("{}m{}s", seconds / 60, seconds % 60)
+    } else {
+        let hours = seconds / 3600;
+        let mins = (seconds % 3600) / 60;
+        format!("{}h{}m", hours, mins)
+    }
+}
+
+/// Get the size of a remote path (file or folder)
+#[tauri::command]
+async fn get_remote_size(
+    remote_name: String,
+    remote_path: String,
+    shared_drive_id: Option<String>,
+    drive_type: String,
+) -> Result<u64, RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    let source = if remote_path.is_empty() {
+        format!("{}:", remote_name)
+    } else {
+        format!("{}:{}", remote_name, remote_path)
+    };
+
+    let mut args = vec![
+        "size".to_string(),
+        source,
+        "--json".to_string(),
+    ];
+
+    // Shared drive support
+    if let Some(ref drive_id) = shared_drive_id {
+        args.push(format!("--drive-team-drive={}", drive_id));
+    }
+
+    // Shared with me support
+    if drive_type == "shared-with-me" {
+        args.push("--drive-shared-with-me".to_string());
+    }
+
+    info!("Getting remote size: {:?}", args);
+
+    let output = Command::new(&binary_path)
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        error!("Failed to get size: {}", stderr);
+        return Err(RcloneError::ExecutionFailed(stderr.to_string()));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // Parse JSON response: {"count":123,"bytes":456789}
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&stdout) {
+        if let Some(bytes) = json.get("bytes").and_then(|v| v.as_u64()) {
+            info!("Remote size: {} bytes", bytes);
+            return Ok(bytes);
+        }
+    }
+
+    Ok(0)
+}
+
+/// Start a download operation
+#[tauri::command]
+async fn start_download(
+    app: tauri::AppHandle,
+    request: DownloadRequest,
+    settings: DownloadSettings,
+) -> Result<(), RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    // Build source path
+    let source = if request.source_path.is_empty() {
+        format!("{}:", request.source_remote)
+    } else {
+        format!("{}:{}", request.source_remote, request.source_path)
+    };
+
+    // Build rclone command arguments
+    // Using --use-json-log for structured JSON output that's easy to parse
+    let mut args = vec![
+        "copy".to_string(),
+        source.clone(),
+        request.destination_path.clone(),
+        "--progress".to_string(),
+        "--stats".to_string(),
+        "1s".to_string(),
+        "--use-json-log".to_string(),
+        "-v".to_string(),
+    ];
+
+    // Add settings-based flags
+    if settings.skip_existing {
+        args.push("--ignore-existing".to_string());
+    }
+    if settings.verify_after_download {
+        args.push("--checksum".to_string());
+    }
+    if let Some(ref bw_limit) = settings.bandwidth_limit {
+        args.push(format!("--bwlimit={}", bw_limit));
+    }
+    args.push(format!("--retries={}", settings.retry_count));
+    args.push(format!("--retries-sleep={}s", settings.retry_delay));
+
+    // Shared drive support
+    if let Some(ref drive_id) = request.shared_drive_id {
+        args.push(format!("--drive-team-drive={}", drive_id));
+    }
+
+    // Shared with me support
+    if request.drive_type == "shared-with-me" {
+        args.push("--drive-shared-with-me".to_string());
+    }
+
+    info!("Starting download: {:?}", args);
+
+    // Spawn process
+    let mut child = Command::new(&binary_path)
+        .args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    let stderr = child.stderr.take().expect("Failed to capture stderr");
+    let id = request.id.clone();
+
+    // Store process for management
+    {
+        let mut processes = DOWNLOAD_PROCESSES.write().await;
+        processes.insert(
+            id.clone(),
+            DownloadProcess {
+                id: id.clone(),
+                child,
+                paused: false,
+            },
+        );
+    }
+
+    let start_time = Instant::now();
+
+    // Spawn task to parse and emit progress
+    let app_handle = app.clone();
+    let download_id = id.clone();
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr).lines();
+
+        // Use the known total size from the request
+        let known_total_size = request.total_size;
+
+        let mut last_progress = TransferProgress {
+            id: download_id.clone(),
+            bytes_transferred: 0,
+            total_bytes: known_total_size,
+            speed_bytes_per_sec: 0,
+            eta: None,
+            percentage: 0.0,
+            files_transferred: 0,
+            total_files: 0,
+            current_file: None,
+        };
+
+        let mut accumulated_bytes: u64 = 0;
+        let mut files_completed: u32 = 0;
+        let mut last_emit_time = Instant::now();
+
+        // Smoothed speed calculation using EMA (Exponential Moving Average)
+        let mut smoothed_speed: f64 = 0.0;
+        let ema_alpha: f64 = 0.3; // Smoothing factor (0.1-0.3 for stable values)
+        let mut last_bytes_for_speed: u64 = 0;
+        let mut speed_calc_time = Instant::now();
+
+        let mut download_cancelled = false;
+        let mut error_message: Option<String> = None;
+
+        while let Ok(Some(line)) = reader.next_line().await {
+            // Try to parse as JSON (from --use-json-log)
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
+                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("");
+                let level = json.get("level").and_then(|v| v.as_str()).unwrap_or("");
+
+                // Capture error messages
+                if level == "error" {
+                    if let Some(err) = json.get("msg").and_then(|v| v.as_str()) {
+                        error_message = Some(err.to_string());
+                    }
+                }
+
+                // Check for stats object in the JSON (nested under "stats" key)
+                if let Some(stats) = json.get("stats") {
+                    if let Some(bytes) = stats.get("bytes").and_then(|v| v.as_u64()) {
+                        last_progress.bytes_transferred = bytes;
+                    }
+                    if let Some(total) = stats.get("totalBytes").and_then(|v| v.as_u64()) {
+                        last_progress.total_bytes = total;
+                    }
+                    if let Some(speed) = stats.get("speed").and_then(|v| v.as_f64()) {
+                        last_progress.speed_bytes_per_sec = speed as u64;
+                    }
+                    if let Some(eta) = stats.get("eta").and_then(|v| v.as_f64()) {
+                        if eta > 0.0 {
+                            last_progress.eta = Some(format_eta(eta as u64));
+                        }
+                    }
+                    if let Some(transfers) = stats.get("transfers").and_then(|v| v.as_u64()) {
+                        last_progress.files_transferred = transfers as u32;
+                    }
+                    if let Some(total_transfers) = stats.get("totalTransfers").and_then(|v| v.as_u64()) {
+                        last_progress.total_files = total_transfers as u32;
+                    }
+
+                    if last_progress.total_bytes > 0 {
+                        last_progress.percentage = (last_progress.bytes_transferred as f64 / last_progress.total_bytes as f64) * 100.0;
+                    }
+
+                    info!("Stats [{}]: {} / {} bytes ({}%), {} files",
+                        download_id,
+                        last_progress.bytes_transferred,
+                        last_progress.total_bytes,
+                        last_progress.percentage,
+                        last_progress.files_transferred
+                    );
+                    let _ = app_handle.emit(&format!("download-progress-{}", download_id), &last_progress);
+                }
+                // Handle individual file copy completion messages
+                else if msg.starts_with("Copied") {
+                    // Track individual file completions
+                    if let Some(size) = json.get("size").and_then(|v| v.as_u64()) {
+                        accumulated_bytes += size;
+                        files_completed += 1;
+
+                        last_progress.bytes_transferred = accumulated_bytes;
+                        last_progress.files_transferred = files_completed;
+
+                        // Calculate percentage if we have total size
+                        if last_progress.total_bytes > 0 {
+                            last_progress.percentage = (accumulated_bytes as f64 / last_progress.total_bytes as f64) * 100.0;
+                        }
+
+                        // Calculate speed using EMA (Exponential Moving Average) for smoothing
+                        let elapsed = speed_calc_time.elapsed();
+                        if elapsed.as_millis() >= 500 { // Update speed every 500ms minimum
+                            let bytes_diff = accumulated_bytes.saturating_sub(last_bytes_for_speed);
+                            let instant_speed = bytes_diff as f64 / elapsed.as_secs_f64();
+
+                            // Apply EMA smoothing
+                            if smoothed_speed == 0.0 {
+                                smoothed_speed = instant_speed;
+                            } else {
+                                smoothed_speed = ema_alpha * instant_speed + (1.0 - ema_alpha) * smoothed_speed;
+                            }
+
+                            last_progress.speed_bytes_per_sec = smoothed_speed as u64;
+                            last_bytes_for_speed = accumulated_bytes;
+                            speed_calc_time = Instant::now();
+                        }
+
+                        // Calculate ETA using smoothed speed
+                        if smoothed_speed > 100.0 && last_progress.total_bytes > accumulated_bytes {
+                            let remaining_bytes = last_progress.total_bytes - accumulated_bytes;
+                            let eta_secs = (remaining_bytes as f64 / smoothed_speed) as u64;
+                            last_progress.eta = Some(format_eta(eta_secs));
+                        }
+
+                        if let Some(object) = json.get("object").and_then(|v| v.as_str()) {
+                            last_progress.current_file = Some(object.to_string());
+                        }
+
+                        // Emit progress updates at most every 250ms to avoid UI flooding
+                        if last_emit_time.elapsed().as_millis() >= 250 {
+                            info!("File copied [{}]: {} / {} bytes ({}%), {} files, {} B/s",
+                                download_id, accumulated_bytes, last_progress.total_bytes,
+                                last_progress.percentage as u32, files_completed, last_progress.speed_bytes_per_sec);
+                            let _ = app_handle.emit(&format!("download-progress-{}", download_id), &last_progress);
+                            last_emit_time = Instant::now();
+                        }
+                    }
+                }
+                // Handle skipped files (--ignore-existing) - count their size towards progress
+                else if msg == "Skipped" || msg.contains("Unchanged skipping") || msg.starts_with("Local file exists") {
+                    if let Some(size) = json.get("size").and_then(|v| v.as_u64()) {
+                        accumulated_bytes += size;
+                        files_completed += 1;
+
+                        last_progress.bytes_transferred = accumulated_bytes;
+                        last_progress.files_transferred = files_completed;
+
+                        if last_progress.total_bytes > 0 {
+                            last_progress.percentage = (accumulated_bytes as f64 / last_progress.total_bytes as f64) * 100.0;
+                        }
+
+                        if let Some(object) = json.get("object").and_then(|v| v.as_str()) {
+                            last_progress.current_file = Some(format!("[skipped] {}", object));
+                        }
+
+                        info!("File skipped [{}]: {} / {} bytes ({}%), {} files",
+                            download_id, accumulated_bytes, last_progress.total_bytes,
+                            last_progress.percentage as u32, files_completed);
+                        let _ = app_handle.emit(&format!("download-progress-{}", download_id), &last_progress);
+                    }
+                }
+                // Handle "Transferring" message which shows current file
+                else if msg == "Transferring" {
+                    if let Some(object) = json.get("object").and_then(|v| v.as_str()) {
+                        last_progress.current_file = Some(object.to_string());
+                    }
+                }
+            }
+        }
+
+        // Wait for process to complete and get exit status
+        let mut processes = DOWNLOAD_PROCESSES.write().await;
+        let (success, exit_error) = if let Some(mut process) = processes.remove(&download_id) {
+            match process.child.wait().await {
+                Ok(status) => (status.success(), None),
+                Err(e) => (false, Some(e.to_string())),
+            }
+        } else {
+            // Process was already removed (cancelled)
+            download_cancelled = true;
+            (false, Some("Download was cancelled".to_string()))
+        };
+
+        let duration = start_time.elapsed().as_secs();
+
+        // Emit final progress update at 100% if download was successful
+        if success && last_progress.total_bytes > 0 {
+            last_progress.bytes_transferred = last_progress.total_bytes;
+            last_progress.percentage = 100.0;
+            last_progress.eta = None;
+            last_progress.speed_bytes_per_sec = 0;
+            info!("Download complete [{}]: 100%", download_id);
+            let _ = app_handle.emit(&format!("download-progress-{}", download_id), &last_progress);
+        }
+
+        // Always emit completion event
+        let final_error = if download_cancelled {
+            Some("Download was cancelled".to_string())
+        } else {
+            exit_error.or(error_message)
+        };
+
+        let complete = TransferComplete {
+            id: download_id.clone(),
+            success: success && !download_cancelled,
+            error: final_error,
+            bytes_transferred: last_progress.bytes_transferred,
+            files_transferred: last_progress.files_transferred,
+            duration_secs: duration,
+        };
+
+        info!("Emitting download-complete event for {}: success={}", download_id, complete.success);
+        let _ = app_handle.emit(&format!("download-complete-{}", download_id), &complete);
+    });
+
+    Ok(())
+}
+
+/// Cancel a download
+#[tauri::command]
+async fn cancel_download(id: String) -> Result<(), RcloneError> {
+    let mut processes = DOWNLOAD_PROCESSES.write().await;
+    if let Some(mut process) = processes.remove(&id) {
+        let _ = process.child.kill().await;
+        info!("Cancelled download: {}", id);
+    }
+    Ok(())
+}
+
+/// Pause a download (Unix only - sends SIGSTOP)
+#[tauri::command]
+async fn pause_download(id: String) -> Result<(), RcloneError> {
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::{kill, Signal};
+        use nix::unistd::Pid;
+
+        let mut processes = DOWNLOAD_PROCESSES.write().await;
+        if let Some(process) = processes.get_mut(&id) {
+            if let Some(pid) = process.child.id() {
+                let _ = kill(Pid::from_raw(pid as i32), Signal::SIGSTOP);
+                process.paused = true;
+                info!("Paused download: {}", id);
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        warn!("Pause not supported on this platform");
+    }
+
+    Ok(())
+}
+
+/// Resume a paused download (Unix only - sends SIGCONT)
+#[tauri::command]
+async fn resume_download(id: String) -> Result<(), RcloneError> {
+    info!("Attempting to resume download: {}", id);
+
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::{kill, Signal};
+        use nix::unistd::Pid;
+
+        let mut processes = DOWNLOAD_PROCESSES.write().await;
+        if let Some(process) = processes.get_mut(&id) {
+            if let Some(pid) = process.child.id() {
+                match kill(Pid::from_raw(pid as i32), Signal::SIGCONT) {
+                    Ok(_) => {
+                        process.paused = false;
+                        info!("Resumed download: {} (pid: {})", id, pid);
+                    }
+                    Err(e) => {
+                        error!("Failed to resume download {}: {}", id, e);
+                        return Err(RcloneError::ExecutionFailed(format!("Failed to resume: {}", e)));
+                    }
+                }
+            } else {
+                error!("No PID found for download: {}", id);
+                return Err(RcloneError::ExecutionFailed("Process has no PID".to_string()));
+            }
+        } else {
+            error!("Download process not found: {}", id);
+            return Err(RcloneError::ExecutionFailed("Download process not found".to_string()));
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        error!("Resume not supported on this platform");
+        return Err(RcloneError::ExecutionFailed("Resume not supported on this platform".to_string()));
+    }
+
+    Ok(())
+}
+
+/// Verify a download using rclone check
+#[tauri::command]
+async fn verify_download(
+    id: String,
+    source_remote: String,
+    source_path: String,
+    destination_path: String,
+    shared_drive_id: Option<String>,
+    drive_type: String,
+) -> Result<VerifyResult, RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    let source = if source_path.is_empty() {
+        format!("{}:", source_remote)
+    } else {
+        format!("{}:{}", source_remote, source_path)
+    };
+
+    let mut args = vec![
+        "check".to_string(),
+        source,
+        destination_path,
+        "--one-way".to_string(),
+    ];
+
+    if let Some(ref drive_id) = shared_drive_id {
+        args.push(format!("--drive-team-drive={}", drive_id));
+    }
+
+    if drive_type == "shared-with-me" {
+        args.push("--drive-shared-with-me".to_string());
+    }
+
+    info!("Verifying download: {:?}", args);
+
+    let output = Command::new(&binary_path)
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    // Parse check output for statistics
+    let matched_regex = Regex::new(r"(\d+)\s+matching").unwrap();
+    let diff_regex = Regex::new(r"(\d+)\s+differences").unwrap();
+    let missing_regex = Regex::new(r"(\d+)\s+missing").unwrap();
+
+    let matched = matched_regex
+        .captures(&stderr)
+        .and_then(|c| c[1].parse().ok())
+        .unwrap_or(0);
+    let mismatched = diff_regex
+        .captures(&stderr)
+        .and_then(|c| c[1].parse().ok())
+        .unwrap_or(0);
+    let missing = missing_regex
+        .captures(&stderr)
+        .and_then(|c| c[1].parse().ok())
+        .unwrap_or(0);
+
+    let errors: Vec<String> = stderr
+        .lines()
+        .filter(|line| line.contains("ERROR"))
+        .map(|s| s.to_string())
+        .collect();
+
+    Ok(VerifyResult {
+        id,
+        success: output.status.success() && mismatched == 0 && missing == 0,
+        matched,
+        mismatched,
+        missing,
+        errors,
+    })
+}
+
+/// Get the default downloads directory
+#[tauri::command]
+fn get_default_download_path() -> Result<String, RcloneError> {
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .map(|p| p.to_string_lossy().to_string())
+        .ok_or(RcloneError::AppDataNotFound)
+}
+
+/// Open a folder in the system file manager
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), RcloneError> {
+    opener::open(&path).map_err(|e| RcloneError::ExecutionFailed(e.to_string()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Initialize logging
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .format_timestamp_millis()
+        .init();
+
+    info!("Starting gbatch application");
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
@@ -588,7 +1227,16 @@ pub fn run() {
             delete_remote,
             list_shared_drives,
             list_shared_drive_files,
-            list_shared_with_me
+            list_shared_with_me,
+            // Download feature commands
+            get_remote_size,
+            start_download,
+            cancel_download,
+            pause_download,
+            resume_download,
+            verify_download,
+            get_default_download_path,
+            open_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
