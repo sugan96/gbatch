@@ -1,6 +1,16 @@
 import { DownloadItem as DownloadItemType, DownloadStatus } from "@/types/downloads";
 import { Button } from "@/components/ui/button";
 import { openFolder } from "@/rclone";
+import {
+  Folder,
+  File,
+  Pause,
+  Play,
+  X,
+  RotateCcw,
+  FolderOpen,
+  Trash2,
+} from "lucide-react";
 
 const formatBytes = (bytes: number): string => {
   if (bytes === 0) return "0 B";
@@ -82,114 +92,87 @@ export const DownloadItemComponent = ({
     item.status === "verifying";
 
   return (
-    <div className="p-3 border rounded-lg bg-card">
+    <div className="p-4 border rounded-xl bg-card hover:border-muted-foreground/20 transition-colors">
       {/* Header row */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-lg shrink-0">
-              {item.source.isDir ? "📁" : "📄"}
-            </span>
-            <span className="font-medium truncate">{fileName}</span>
-          </div>
-          <div className="text-xs text-muted-foreground mt-1 truncate">
-            {item.source.remotePath}
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-muted/50 flex items-center justify-center shrink-0">
+              {item.source.isDir ? (
+                <Folder className="w-4 h-4 text-primary" />
+              ) : (
+                <File className="w-4 h-4 text-muted-foreground" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <span className="font-medium truncate block">{fileName}</span>
+              <span className="text-xs text-muted-foreground truncate block">
+                {item.source.remotePath}
+              </span>
+            </div>
           </div>
         </div>
 
         {/* Actions */}
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           {item.status === "downloading" && (
             <Button
               variant="ghost"
-              size="icon"
-              className="h-7 w-7"
+              size="icon-xs"
               onClick={() => onPause(item.id)}
               title="Pause"
             >
-              <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-              </svg>
+              <Pause className="w-3.5 h-3.5" />
             </Button>
           )}
           {item.status === "paused" && (
             <Button
               variant="ghost"
-              size="icon"
-              className="h-7 w-7"
+              size="icon-xs"
               onClick={() => onResume(item.id)}
               title="Resume"
             >
-              <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M8 5v14l11-7z" />
-              </svg>
+              <Play className="w-3.5 h-3.5" />
             </Button>
           )}
           {isActive && item.status !== "verifying" && (
             <Button
               variant="ghost"
-              size="icon"
-              className="h-7 w-7"
+              size="icon-xs"
               onClick={() => onCancel(item.id)}
               title="Cancel"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <X className="w-3.5 h-3.5" />
             </Button>
           )}
           {(item.status === "failed" || item.status === "cancelled") && (
             <Button
               variant="ghost"
-              size="icon"
-              className="h-7 w-7"
+              size="icon-xs"
               onClick={() => onRetry(item.id)}
               title="Retry"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                />
-              </svg>
+              <RotateCcw className="w-3.5 h-3.5" />
             </Button>
           )}
           {item.status === "completed" && (
             <Button
               variant="ghost"
-              size="icon"
-              className="h-7 w-7"
+              size="icon-xs"
               onClick={handleOpenFolder}
               title="Open folder"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
-                />
-              </svg>
+              <FolderOpen className="w-3.5 h-3.5" />
             </Button>
           )}
           {!isActive && (
             <Button
               variant="ghost"
-              size="icon"
-              className="h-7 w-7"
+              size="icon-xs"
               onClick={() => onRemove(item.id)}
               title="Remove"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                />
-              </svg>
+              <Trash2 className="w-3.5 h-3.5" />
             </Button>
           )}
         </div>
@@ -198,11 +181,11 @@ export const DownloadItemComponent = ({
       {/* Progress bar for active downloads */}
       {(item.status === "downloading" || item.status === "paused" || item.status === "verifying") && (
         <div className="mt-3">
-          <div className="h-2 bg-muted rounded-full overflow-hidden">
+          <div className="h-1.5 bg-muted rounded-full overflow-hidden">
             {item.totalBytes > 0 ? (
               // Determinate progress bar when we know the total
               <div
-                className={`h-full transition-all duration-300 ${
+                className={`h-full transition-all duration-300 ease-out rounded-full ${
                   item.status === "verifying" ? "bg-purple-500" : "bg-primary"
                 }`}
                 style={{ width: `${item.percentage}%` }}
@@ -210,7 +193,7 @@ export const DownloadItemComponent = ({
             ) : (
               // Indeterminate progress bar for folders with unknown size
               <div
-                className={`h-full w-1/3 ${
+                className={`h-full w-1/3 rounded-full ${
                   item.status === "verifying" ? "bg-purple-500" : "bg-primary"
                 } ${item.status === "downloading" ? "animate-pulse" : ""}`}
                 style={{
@@ -219,33 +202,37 @@ export const DownloadItemComponent = ({
               />
             )}
           </div>
-          <div className="flex justify-between text-xs text-muted-foreground mt-1">
+          <div className="flex justify-between text-xs text-muted-foreground mt-1.5 tabular-nums">
             <span>
               {formatBytes(item.bytesTransferred)}
               {item.totalBytes > 0 && ` / ${formatBytes(item.totalBytes)}`}
-              {item.percentage > 0 && ` (${item.percentage.toFixed(0)}%)`}
+              {item.percentage > 0 && (
+                <span className="text-foreground font-medium ml-1">
+                  {item.percentage.toFixed(0)}%
+                </span>
+              )}
               {item.filesTransferred > 0 && ` • ${item.filesTransferred} files`}
             </span>
             {item.status === "downloading" && (
-              <span>
+              <span className="font-medium text-foreground">
                 {formatSpeed(item.speedBytesPerSec)}
-                {item.eta && ` • ETA: ${item.eta}`}
+                {item.eta && <span className="text-muted-foreground font-normal"> • {item.eta}</span>}
               </span>
             )}
-            {item.status === "verifying" && <span>Verifying...</span>}
+            {item.status === "verifying" && <span className="text-purple-500 font-medium">Verifying...</span>}
           </div>
         </div>
       )}
 
       {/* Error message */}
       {item.status === "failed" && item.error && (
-        <div className="mt-2 text-xs text-red-600 dark:text-red-400 bg-red-500/10 p-2 rounded">
+        <div className="mt-3 text-xs text-destructive bg-destructive/10 p-2.5 rounded-lg">
           {item.error}
         </div>
       )}
 
       {/* Footer with status and destination */}
-      <div className="flex items-center justify-between mt-2">
+      <div className="flex items-center justify-between mt-3 pt-3 border-t border-muted/50">
         <StatusBadge status={item.status} />
         <span className="text-xs text-muted-foreground truncate max-w-[200px]" title={item.destinationPath}>
           → {item.destinationPath.split("/").pop()}
