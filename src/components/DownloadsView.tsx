@@ -2,6 +2,17 @@ import { useDownloadStore } from "@/stores/downloadStore";
 import { useDownloadProcessor } from "@/hooks/useDownloadProcessor";
 import { DownloadItemComponent } from "@/components/downloads/DownloadItem";
 import { Button } from "@/components/ui/button";
+import {
+  Download,
+  Pause,
+  Play,
+  XCircle,
+  RotateCcw,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+} from "lucide-react";
 
 export const DownloadsView = () => {
   const { queue, globalPaused, clearCompleted, clearFailed, retryAllFailed } =
@@ -45,10 +56,15 @@ export const DownloadsView = () => {
   const isEmpty = queue.length === 0;
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full w-full max-w-3xl bg-card border rounded-xl shadow-sm overflow-hidden">
       {/* Header with global controls */}
-      <div className="flex items-center justify-between p-4 border-b">
-        <h2 className="text-lg font-semibold">Downloads</h2>
+      <div className="flex items-center justify-between px-5 py-4 border-b bg-muted/10">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center">
+            <Download className="w-4.5 h-4.5 text-primary" />
+          </div>
+          <h2 className="text-lg font-semibold">Downloads</h2>
+        </div>
         <div className="flex gap-2">
           {hasActive && (
             <>
@@ -57,25 +73,39 @@ export const DownloadsView = () => {
                 size="sm"
                 onClick={globalPaused ? handleResumeAll : handlePauseAll}
               >
-                {globalPaused ? "Resume All" : "Pause All"}
+                {globalPaused ? (
+                  <>
+                    <Play className="w-3.5 h-3.5 mr-1.5" />
+                    Resume All
+                  </>
+                ) : (
+                  <>
+                    <Pause className="w-3.5 h-3.5 mr-1.5" />
+                    Pause All
+                  </>
+                )}
               </Button>
               <Button variant="outline" size="sm" onClick={handleCancelAll}>
+                <XCircle className="w-3.5 h-3.5 mr-1.5" />
                 Cancel All
               </Button>
             </>
           )}
           {hasFailed && (
             <Button variant="outline" size="sm" onClick={retryAllFailed}>
+              <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
               Retry Failed
             </Button>
           )}
           {hasCompleted && (
             <Button variant="ghost" size="sm" onClick={clearCompleted}>
+              <Trash2 className="w-3.5 h-3.5 mr-1.5" />
               Clear Completed
             </Button>
           )}
           {hasFailed && (
             <Button variant="ghost" size="sm" onClick={clearFailed}>
+              <Trash2 className="w-3.5 h-3.5 mr-1.5" />
               Clear Failed
             </Button>
           )}
@@ -83,13 +113,16 @@ export const DownloadsView = () => {
       </div>
 
       {/* Queue sections */}
-      <div className="flex-1 overflow-auto p-4 space-y-6">
+      <div className="flex-1 overflow-auto p-5 space-y-6">
         {/* Active downloads */}
         {hasActive && (
           <section>
-            <h3 className="text-sm font-medium mb-3 text-muted-foreground">
-              Active ({activeDownloads.length})
-            </h3>
+            <div className="flex items-center gap-2 mb-3">
+              <Clock className="w-4 h-4 text-blue-500" />
+              <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+                Active ({activeDownloads.length})
+              </h3>
+            </div>
             <div className="space-y-2">
               {activeDownloads.map((item) => (
                 <DownloadItemComponent
@@ -109,9 +142,12 @@ export const DownloadsView = () => {
         {/* Completed downloads */}
         {hasCompleted && (
           <section>
-            <h3 className="text-sm font-medium mb-3 text-muted-foreground">
-              Completed ({completedDownloads.length})
-            </h3>
+            <div className="flex items-center gap-2 mb-3">
+              <CheckCircle2 className="w-4 h-4 text-green-500" />
+              <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+                Completed ({completedDownloads.length})
+              </h3>
+            </div>
             <div className="space-y-2">
               {completedDownloads.map((item) => (
                 <DownloadItemComponent
@@ -131,9 +167,12 @@ export const DownloadsView = () => {
         {/* Failed downloads */}
         {hasFailed && (
           <section>
-            <h3 className="text-sm font-medium mb-3 text-muted-foreground">
-              Failed ({failedDownloads.length})
-            </h3>
+            <div className="flex items-center gap-2 mb-3">
+              <AlertCircle className="w-4 h-4 text-red-500" />
+              <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+                Failed ({failedDownloads.length})
+              </h3>
+            </div>
             <div className="space-y-2">
               {failedDownloads.map((item) => (
                 <DownloadItemComponent
@@ -152,22 +191,12 @@ export const DownloadsView = () => {
 
         {/* Empty state */}
         {isEmpty && (
-          <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
-            <svg
-              className="w-16 h-16 mb-4 opacity-50"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1.5}
-                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-              />
-            </svg>
-            <p className="text-lg font-medium">No downloads yet</p>
-            <p className="text-sm mt-1">
+          <div className="flex flex-col items-center justify-center h-full text-center py-12">
+            <div className="w-20 h-20 rounded-2xl bg-muted/50 flex items-center justify-center mb-5">
+              <Download className="w-10 h-10 text-muted-foreground/40" />
+            </div>
+            <p className="text-lg font-semibold text-foreground">No downloads yet</p>
+            <p className="text-sm text-muted-foreground mt-1.5 max-w-xs">
               Select files in the browser and click Download to start
             </p>
           </div>
