@@ -154,7 +154,7 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
   return (
     <div className="flex h-full max-h-full w-full max-w-5xl border rounded-lg overflow-hidden">
       {/* Sidebar */}
-      <div className="w-48 border-r bg-muted/30 flex flex-col">
+      <div className="w-48 shrink-0 border-r bg-muted/30 flex flex-col">
         <div className="p-3 border-b">
           <h2 className="font-semibold text-sm">Google Drive</h2>
         </div>
