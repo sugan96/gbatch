@@ -203,11 +203,11 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
         <div className="flex items-center gap-2 p-3 border-b text-sm">
           {activeView === "shared-drives" && selectedSharedDrive ? (
             <>
-              <Button variant="ghost" size="sm" onClick={backToSharedDrivesList} className="font-medium">
+              <Button variant="ghost" size="sm" onClick={backToSharedDrivesList} className="font-medium cursor-pointer">
                 Shared Drives
               </Button>
               <span className="text-muted-foreground">/</span>
-              <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium">
+              <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium cursor-pointer">
                 {selectedSharedDrive.name}
               </Button>
               {pathSegments.map((segment, index) => (
@@ -220,7 +220,7 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                       const targetPath = pathSegments.slice(0, index + 1).join("/");
                       loadFiles(targetPath);
                     }}
-                    className="font-medium"
+                    className="font-medium cursor-pointer"
                   >
                     {segment}
                   </Button>
@@ -231,7 +231,7 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
             <span className="font-medium px-3">Shared Drives</span>
           ) : (
             <>
-              <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium">
+              <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium cursor-pointer">
                 {getViewLabel()}
               </Button>
               {pathSegments.map((segment, index) => (
@@ -244,7 +244,7 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                       const targetPath = pathSegments.slice(0, index + 1).join("/");
                       loadFiles(targetPath);
                     }}
-                    className="font-medium"
+                    className="font-medium cursor-pointer"
                   >
                     {segment}
                   </Button>
