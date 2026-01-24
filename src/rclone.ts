@@ -1,5 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import {
+  DownloadRequest,
+  DownloadSettingsPayload,
+  DownloadProgressEvent,
+  DownloadCompleteEvent,
+  VerifyResult,
+} from "@/types/downloads";
 
 export interface RcloneStatus {
   installed: boolean;
@@ -185,3 +192,113 @@ export const listSharedDriveFiles = (
  */
 export const listSharedWithMe = (remote: string, path: string = ""): Promise<DriveFile[]> =>
   invoke<DriveFile[]>("list_shared_with_me", { remote, path });
+
+// ============================================================================
+// Download Feature Functions
+// ============================================================================
+
+/**
+ * Get the size of a remote path (file or folder)
+ */
+export async function getRemoteSize(
+  remoteName: string,
+  remotePath: string,
+  sharedDriveId: string | null,
+  driveType: string
+): Promise<number> {
+  return await invoke<number>("get_remote_size", {
+    remoteName,
+    remotePath,
+    sharedDriveId,
+    driveType,
+  });
+}
+
+/**
+ * Start a download operation
+ * @param request - Download request with source and destination info
+ * @param settings - Download settings (skip existing, verify, etc.)
+ * @param onProgress - Callback for progress updates
+ * @param onComplete - Callback when download completes
+ * @returns Cleanup function to unsubscribe from events
+ */
+export async function startDownload(
+  request: DownloadRequest,
+  settings: DownloadSettingsPayload,
+  onProgress?: (progress: DownloadProgressEvent) => void,
+  onComplete?: (result: DownloadCompleteEvent) => void
+): Promise<() => void> {
+  const unlisteners: UnlistenFn[] = [];
+
+  if (onProgress) {
+    const unlisten = await listen<DownloadProgressEvent>(
+      `download-progress-${request.id}`,
+      (event) => onProgress(event.payload)
+    );
+    unlisteners.push(unlisten);
+  }
+
+  if (onComplete) {
+    const unlisten = await listen<DownloadCompleteEvent>(
+      `download-complete-${request.id}`,
+      (event) => onComplete(event.payload)
+    );
+    unlisteners.push(unlisten);
+  }
+
+  await invoke("start_download", { request, settings });
+
+  return () => {
+    unlisteners.forEach((unlisten) => unlisten());
+  };
+}
+
+/**
+ * Cancel an active download
+ */
+export const cancelDownload = (id: string): Promise<void> =>
+  invoke<void>("cancel_download", { id });
+
+/**
+ * Pause an active download (Unix only)
+ */
+export const pauseDownload = (id: string): Promise<void> =>
+  invoke<void>("pause_download", { id });
+
+/**
+ * Resume a paused download (Unix only)
+ */
+export const resumeDownload = (id: string): Promise<void> =>
+  invoke<void>("resume_download", { id });
+
+/**
+ * Verify a download using rclone check
+ */
+export const verifyDownload = (
+  id: string,
+  sourceRemote: string,
+  sourcePath: string,
+  destinationPath: string,
+  sharedDriveId: string | null,
+  driveType: string
+): Promise<VerifyResult> =>
+  invoke<VerifyResult>("verify_download", {
+    id,
+    sourceRemote,
+    sourcePath,
+    destinationPath,
+    sharedDriveId,
+    driveType,
+  });
+
+/**
+ * Get the default downloads directory
+ */
+export const getDefaultDownloadPath = (): Promise<string> =>
+  invoke<string>("get_default_download_path");
+
+/**
+ * Open a folder in the system file manager
+ */
+export const openFolder = (path: string): Promise<void> =>
+  invoke<void>("open_folder", { path });
