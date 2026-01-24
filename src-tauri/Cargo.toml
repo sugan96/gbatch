@@ -31,4 +31,6 @@ flate2 = "1"
 tar = "0.4"
 dirs = "6"
 thiserror = "2"
+log = "0.4"
+env_logger = "0.11"
 

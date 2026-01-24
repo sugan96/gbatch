@@ -1,4 +1,5 @@
 use futures_util::StreamExt;
+use log::{error, info};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::PathBuf;
@@ -57,6 +58,34 @@ pub struct RcloneOutput {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriveFile {
+    #[serde(rename = "Path")]
+    pub path: String,
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Size")]
+    pub size: i64,
+    #[serde(rename = "MimeType")]
+    pub mime_type: String,
+    #[serde(rename = "ModTime")]
+    pub mod_time: String,
+    #[serde(rename = "IsDir")]
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteInfo {
+    pub name: String,
+    pub remote_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedDrive {
+    pub id: String,
+    pub name: String,
 }
 
 fn get_rclone_dir() -> Result<PathBuf, RcloneError> {
@@ -326,6 +355,222 @@ fn get_rclone_path() -> Result<String, RcloneError> {
     Ok(path.to_string_lossy().to_string())
 }
 
+fn ensure_rclone_exists() -> Result<PathBuf, RcloneError> {
+    let binary_path = get_rclone_binary_path()?;
+    if !binary_path.exists() {
+        return Err(RcloneError::RcloneNotInstalled);
+    }
+    Ok(binary_path)
+}
+
+/// List all configured remotes
+#[tauri::command]
+async fn list_remotes() -> Result<Vec<String>, RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    let output = Command::new(&binary_path)
+        .args(["listremotes"])
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    if !output.status.success() {
+        return Err(RcloneError::ExecutionFailed(
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        ));
+    }
+
+    let remotes = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|s| s.trim_end_matches(':').to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    Ok(remotes)
+}
+
+/// Create a Google Drive remote with browser-based OAuth
+#[tauri::command]
+async fn create_gdrive_remote(remote_name: String) -> Result<RemoteInfo, RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    let output = Command::new(&binary_path)
+        .args(["config", "create", &remote_name, "drive"])
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    if !output.status.success() {
+        return Err(RcloneError::ExecutionFailed(
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        ));
+    }
+
+    // Verify connection by listing root
+    let verify = Command::new(&binary_path)
+        .args(["lsjson", &format!("{}:", remote_name), "--max-depth", "1"])
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    if !verify.status.success() {
+        return Err(RcloneError::ExecutionFailed(
+            "Failed to verify remote connection".to_string(),
+        ));
+    }
+
+    Ok(RemoteInfo {
+        name: remote_name,
+        remote_type: Some("drive".to_string()),
+    })
+}
+
+/// List files in a remote path
+#[tauri::command]
+async fn list_files(remote: String, path: String) -> Result<Vec<DriveFile>, RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    let remote_path = match path.is_empty() {
+        true => format!("{}:", remote),
+        false => format!("{}:{}", remote, path),
+    };
+
+    let output = Command::new(&binary_path)
+        .args(["lsjson", &remote_path])
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    if !output.status.success() {
+        return Err(RcloneError::ExecutionFailed(
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        ));
+    }
+
+    serde_json::from_slice(&output.stdout)
+        .map_err(|e| RcloneError::ExecutionFailed(format!("Failed to parse file list: {}", e)))
+}
+
+/// Delete a configured remote
+#[tauri::command]
+async fn delete_remote(remote_name: String) -> Result<(), RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    let output = Command::new(&binary_path)
+        .args(["config", "delete", &remote_name])
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    if !output.status.success() {
+        return Err(RcloneError::ExecutionFailed(
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+/// List shared drives (Team Drives) for a remote
+#[tauri::command]
+async fn list_shared_drives(remote: String) -> Result<Vec<SharedDrive>, RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    info!("Listing shared drives for remote: {}", remote);
+
+    let output = Command::new(&binary_path)
+        .args(["backend", "drives", &format!("{}:", remote)])
+        .output()
+        .await
+        .map_err(|e| {
+            error!("Failed to execute rclone: {}", e);
+            RcloneError::ExecutionFailed(e.to_string())
+        })?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    info!("rclone stdout: {}", stdout);
+    info!("rclone stderr: {}", stderr);
+    info!("rclone exit status: {:?}", output.status);
+
+    if !output.status.success() {
+        error!("rclone command failed: {}", stderr);
+        return Err(RcloneError::ExecutionFailed(stderr.to_string()));
+    }
+
+    serde_json::from_slice(&output.stdout).map_err(|e| {
+        error!("Failed to parse JSON: {}. Raw output: {}", e, stdout);
+        RcloneError::ExecutionFailed(format!("Failed to parse shared drives: {}", e))
+    })
+}
+
+/// List files in a shared drive (Team Drive)
+#[tauri::command]
+async fn list_shared_drive_files(
+    remote: String,
+    drive_id: String,
+    path: String,
+) -> Result<Vec<DriveFile>, RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    let remote_path = match path.is_empty() {
+        true => format!("{}:", remote),
+        false => format!("{}:{}", remote, path),
+    };
+
+    let output = Command::new(&binary_path)
+        .args([
+            "lsjson",
+            &remote_path,
+            &format!("--drive-team-drive={}", drive_id),
+        ])
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    if !output.status.success() {
+        return Err(RcloneError::ExecutionFailed(
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        ));
+    }
+
+    serde_json::from_slice(&output.stdout)
+        .map_err(|e| RcloneError::ExecutionFailed(format!("Failed to parse file list: {}", e)))
+}
+
+/// List files shared with the user
+#[tauri::command]
+async fn list_shared_with_me(remote: String, path: String) -> Result<Vec<DriveFile>, RcloneError> {
+    let binary_path = ensure_rclone_exists()?;
+
+    let remote_path = match path.is_empty() {
+        true => format!("{}:", remote),
+        false => format!("{}:{}", remote, path),
+    };
+
+    info!("Listing shared with me: {}", remote_path);
+
+    let output = Command::new(&binary_path)
+        .args(["lsjson", &remote_path, "--drive-shared-with-me"])
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    info!("Shared with me stdout: {}", stdout);
+    info!("Shared with me stderr: {}", stderr);
+
+    if !output.status.success() {
+        return Err(RcloneError::ExecutionFailed(stderr.to_string()));
+    }
+
+    serde_json::from_slice(&output.stdout)
+        .map_err(|e| RcloneError::ExecutionFailed(format!("Failed to parse file list: {}", e)))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -336,7 +581,14 @@ pub fn run() {
             download_rclone,
             run_rclone,
             run_rclone_streaming,
-            get_rclone_path
+            get_rclone_path,
+            list_remotes,
+            create_gdrive_remote,
+            list_files,
+            delete_remote,
+            list_shared_drives,
+            list_shared_drive_files,
+            list_shared_with_me
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
