@@ -20,6 +20,25 @@ export interface RcloneOutput {
   exit_code: number | null;
 }
 
+export interface DriveFile {
+  Path: string;
+  Name: string;
+  Size: number;
+  MimeType: string;
+  ModTime: string;
+  IsDir: boolean;
+}
+
+export interface RemoteInfo {
+  name: string;
+  remote_type: string | null;
+}
+
+export interface SharedDrive {
+  id: string;
+  name: string;
+}
+
 /**
  * Check if rclone is installed in the app data directory
  */
@@ -121,3 +140,48 @@ export async function ensureRclone(
   }
   return downloadRclone(onProgress);
 }
+
+/**
+ * List all configured remotes
+ */
+export const listRemotes = (): Promise<string[]> => invoke<string[]>("list_remotes");
+
+/**
+ * Create a Google Drive remote with browser-based OAuth
+ */
+export const createGdriveRemote = (remoteName: string): Promise<RemoteInfo> =>
+  invoke<RemoteInfo>("create_gdrive_remote", { remoteName });
+
+/**
+ * List files in a remote path
+ */
+export const listFiles = (remote: string, path: string = ""): Promise<DriveFile[]> =>
+  invoke<DriveFile[]>("list_files", { remote, path });
+
+/**
+ * Delete a configured remote
+ */
+export const deleteRemote = (remoteName: string): Promise<void> =>
+  invoke<void>("delete_remote", { remoteName });
+
+/**
+ * List shared drives (Team Drives) for a remote
+ */
+export const listSharedDrives = (remote: string): Promise<SharedDrive[]> =>
+  invoke<SharedDrive[]>("list_shared_drives", { remote });
+
+/**
+ * List files in a shared drive (Team Drive)
+ */
+export const listSharedDriveFiles = (
+  remote: string,
+  driveId: string,
+  path: string = ""
+): Promise<DriveFile[]> =>
+  invoke<DriveFile[]>("list_shared_drive_files", { remote, driveId, path });
+
+/**
+ * List files shared with the user
+ */
+export const listSharedWithMe = (remote: string, path: string = ""): Promise<DriveFile[]> =>
+  invoke<DriveFile[]>("list_shared_with_me", { remote, path });
