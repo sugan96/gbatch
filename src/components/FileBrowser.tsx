@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Table,
   TableBody,
@@ -17,6 +18,9 @@ import {
   useSharedDrives,
   useInvalidateCurrentView,
 } from "@/hooks/useDriveQueries";
+import { useSelection } from "@/hooks/useSelection";
+import { useDownloadStore } from "@/stores/downloadStore";
+import { DriveType } from "@/types/downloads";
 
 interface FileBrowserProps {
   remoteName: string;
@@ -85,6 +89,43 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
   const sharedDrivesQuery = useSharedDrives(remoteName);
 
   const invalidate = useInvalidateCurrentView();
+
+  // Selection state
+  const selection = useSelection();
+  const { addToQueue, settings } = useDownloadStore();
+
+  // Clear selection when changing views or paths
+  useEffect(() => {
+    selection.clearSelection();
+  }, [activeView, currentPath, selectedSharedDrive]);
+
+  // Handle download of selected files
+  const handleDownload = () => {
+    const selectedFiles = selection.getSelectedFiles();
+    if (selectedFiles.length === 0) return;
+
+    const downloadPath = settings.defaultDownloadPath || "";
+    if (!downloadPath) {
+      alert("Please set a default download path in Settings first.");
+      return;
+    }
+
+    addToQueue(
+      selectedFiles.map((file) => ({
+        source: {
+          remoteName,
+          remotePath: currentPath ? `${currentPath}/${file.Name}` : file.Name,
+          isDir: file.IsDir,
+          size: file.Size,
+          driveType: activeView as DriveType,
+          sharedDriveId: selectedSharedDrive?.id,
+        },
+        destinationPath: `${downloadPath}/${file.Name}`,
+      }))
+    );
+
+    selection.clearSelection();
+  };
 
   // Get current query based on active view
   const getCurrentQuery = () => {
@@ -342,7 +383,14 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-12"></TableHead>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={selection.isAllSelected(files)}
+                      onCheckedChange={() => selection.toggleAll(files)}
+                      aria-label="Select all"
+                    />
+                  </TableHead>
+                  <TableHead className="w-10"></TableHead>
                   <TableHead>Name</TableHead>
                   <TableHead className="w-24 text-right">Size</TableHead>
                   <TableHead className="w-32 text-right">Modified</TableHead>
@@ -354,6 +402,7 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={navigateUp}
                   >
+                    <TableCell></TableCell>
                     <TableCell className="text-lg">↩</TableCell>
                     <TableCell className="text-muted-foreground">..</TableCell>
                     <TableCell></TableCell>
@@ -363,9 +412,18 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                 {files.map((file) => (
                   <TableRow
                     key={file.Path || file.Name}
-                    className={file.IsDir ? "cursor-pointer hover:bg-muted/50" : ""}
+                    className={`${file.IsDir ? "cursor-pointer" : ""} ${
+                      selection.isSelected(file) ? "bg-primary/10" : ""
+                    } hover:bg-muted/50`}
                     onClick={() => file.IsDir && navigateToFolder(file.Name)}
                   >
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={selection.isSelected(file)}
+                        onCheckedChange={() => selection.toggleSelection(file)}
+                        aria-label={`Select ${file.Name}`}
+                      />
+                    </TableCell>
                     <TableCell className="text-lg">
                       {file.IsDir ? "📁" : "📄"}
                     </TableCell>
@@ -380,7 +438,7 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                 ))}
                 {files.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
+                    <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
                       {activeView === "shared-with-me"
                         ? "No files shared with you"
                         : "This folder is empty"}
@@ -391,6 +449,28 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
             </Table>
           )}
         </div>
+
+        {/* Selection action bar */}
+        {selection.selectedCount > 0 && (
+          <div className="border-t bg-muted/50 p-3 flex items-center justify-between">
+            <span className="text-sm">
+              {selection.selectedCount} item{selection.selectedCount !== 1 ? "s" : ""} selected
+              {selection.totalSelectedSize > 0 && (
+                <span className="text-muted-foreground ml-2">
+                  ({formatBytes(selection.totalSelectedSize)})
+                </span>
+              )}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={selection.clearSelection}>
+                Cancel
+              </Button>
+              <Button size="sm" onClick={handleDownload}>
+                Download
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
