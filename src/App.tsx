@@ -8,6 +8,7 @@ import { Button } from "./components/ui/button";
 import { Toaster } from "./components/ui/sonner";
 import { useDownloadProcessor } from "./hooks/useDownloadProcessor";
 import { useDownloadStore } from "./stores/downloadStore";
+import { FolderOpen, Download, Settings, Loader2, AlertCircle } from "lucide-react";
 
 type AppState = "initializing" | "downloading" | "connect" | "browsing" | "error";
 type MainView = "browser" | "downloads" | "settings";
@@ -91,10 +92,17 @@ const App = () => {
 
   if (appState === "initializing") {
     return (
-      <main className="flex items-center justify-center min-h-screen p-8">
-        <div className="flex flex-col items-center gap-6">
-          <div className="w-12 h-12 border-3 border-muted border-t-primary rounded-full animate-spin" />
-          <p className="text-lg font-medium text-muted-foreground">Preparing...</p>
+      <main className="flex items-center justify-center min-h-screen p-8 bg-background">
+        <div className="flex flex-col items-center gap-4">
+          <div className="relative">
+            <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center">
+              <Loader2 className="w-8 h-8 text-primary animate-spin" />
+            </div>
+          </div>
+          <div className="text-center">
+            <p className="text-lg font-semibold">Preparing</p>
+            <p className="text-sm text-muted-foreground">Setting up your workspace...</p>
+          </div>
         </div>
       </main>
     );
@@ -102,41 +110,44 @@ const App = () => {
 
   if (appState === "downloading") {
     const percentage = downloadProgress?.percentage ?? 0;
-    const circumference = 2 * Math.PI * 45;
+    const circumference = 2 * Math.PI * 42;
     const offset = circumference - (percentage / 100) * circumference;
 
     return (
-      <main className="flex items-center justify-center min-h-screen p-8">
+      <main className="flex items-center justify-center min-h-screen p-8 bg-background">
         <div className="flex flex-col items-center gap-6">
-          <div className="relative w-32 h-32">
+          <div className="relative w-28 h-28">
             <svg viewBox="0 0 100 100" className="-rotate-90 w-full h-full">
               <circle
                 cx="50"
                 cy="50"
-                r="45"
+                r="42"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="6"
-                className="text-muted"
+                strokeWidth="8"
+                className="text-muted/30"
               />
               <circle
                 cx="50"
                 cy="50"
-                r="45"
+                r="42"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="6"
+                strokeWidth="8"
                 strokeLinecap="round"
-                className="text-primary transition-all duration-100"
+                className="text-primary transition-all duration-200 ease-out"
                 strokeDasharray={circumference}
                 strokeDashoffset={offset}
               />
             </svg>
-            <span className="absolute inset-0 flex items-center justify-center text-2xl font-semibold">
+            <span className="absolute inset-0 flex items-center justify-center text-2xl font-bold tabular-nums">
               {Math.round(percentage)}%
             </span>
           </div>
-          <p className="text-lg font-medium text-muted-foreground">Setting up...</p>
+          <div className="text-center">
+            <p className="text-lg font-semibold">Installing Components</p>
+            <p className="text-sm text-muted-foreground">This will only take a moment...</p>
+          </div>
         </div>
       </main>
     );
@@ -144,10 +155,15 @@ const App = () => {
 
   if (appState === "error") {
     return (
-      <main className="flex items-center justify-center min-h-screen p-8">
-        <div className="flex flex-col items-center gap-4 text-center">
-          <p className="text-xl font-semibold">Something went wrong</p>
-          <p className="text-sm text-muted-foreground max-w-xs">{error}</p>
+      <main className="flex items-center justify-center min-h-screen p-8 bg-background">
+        <div className="flex flex-col items-center gap-4 text-center max-w-sm">
+          <div className="w-16 h-16 rounded-2xl bg-destructive/10 flex items-center justify-center">
+            <AlertCircle className="w-8 h-8 text-destructive" />
+          </div>
+          <div>
+            <p className="text-xl font-semibold">Something went wrong</p>
+            <p className="text-sm text-muted-foreground mt-2">{error}</p>
+          </div>
           <Button onClick={initializeApp} className="mt-2">
             Try Again
           </Button>
@@ -167,74 +183,52 @@ const App = () => {
   if (appState === "browsing" && connectedRemote) {
     return (
       <>
-        <Toaster />
-        <main className="flex h-screen">
+        <Toaster richColors closeButton />
+        <main className="flex h-screen bg-background">
           {/* App Navigation Sidebar */}
-          <div className="w-14 border-r bg-muted/30 flex flex-col items-center py-3 gap-2">
-            <Button
-              variant={mainView === "browser" ? "default" : "ghost"}
-              size="icon"
-              onClick={() => setMainView("browser")}
-              title="File Browser"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
-                />
-              </svg>
-            </Button>
-
-            <div className="relative">
+          <nav className="w-16 border-r bg-muted/20 flex flex-col items-center py-4 gap-1">
+            <div className="flex flex-col gap-1">
               <Button
-                variant={mainView === "downloads" ? "default" : "ghost"}
+                variant={mainView === "browser" ? "secondary" : "ghost"}
                 size="icon"
-                onClick={() => setMainView("downloads")}
-                title="Downloads"
+                onClick={() => setMainView("browser")}
+                title="File Browser"
+                className="w-10 h-10"
               >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                  />
-                </svg>
+                <FolderOpen className="w-5 h-5" />
               </Button>
-              {activeDownloadCount > 0 && (
-                <span className="absolute -top-1 -right-1 bg-primary text-primary-foreground text-xs w-5 h-5 rounded-full flex items-center justify-center font-medium">
-                  {activeDownloadCount > 9 ? "9+" : activeDownloadCount}
-                </span>
-              )}
-            </div>
 
-            <Button
-              variant={mainView === "settings" ? "default" : "ghost"}
-              size="icon"
-              onClick={() => setMainView("settings")}
-              title="Settings"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                />
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                />
-              </svg>
-            </Button>
-          </div>
+              <div className="relative">
+                <Button
+                  variant={mainView === "downloads" ? "secondary" : "ghost"}
+                  size="icon"
+                  onClick={() => setMainView("downloads")}
+                  title="Downloads"
+                  className="w-10 h-10"
+                >
+                  <Download className="w-5 h-5" />
+                </Button>
+                {activeDownloadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 bg-primary text-primary-foreground text-[10px] min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center font-semibold shadow-sm">
+                    {activeDownloadCount > 99 ? "99+" : activeDownloadCount}
+                  </span>
+                )}
+              </div>
+
+              <Button
+                variant={mainView === "settings" ? "secondary" : "ghost"}
+                size="icon"
+                onClick={() => setMainView("settings")}
+                title="Settings"
+                className="w-10 h-10"
+              >
+                <Settings className="w-5 h-5" />
+              </Button>
+            </div>
+          </nav>
 
           {/* Main Content Area */}
-          <div className="flex-1 flex items-center justify-center p-4">
+          <div className="flex-1 flex items-center justify-center p-6">
             {mainView === "browser" && (
               <FileBrowser remoteName={connectedRemote} onDisconnect={handleDisconnect} />
             )}
