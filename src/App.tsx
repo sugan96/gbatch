@@ -145,7 +145,7 @@ const App = () => {
 
   if (appState === "browsing" && connectedRemote) {
     return (
-      <main className="flex items-center justify-center min-h-screen p-4">
+      <main className="flex items-center justify-center h-screen p-4">
         <FileBrowser remoteName={connectedRemote} onDisconnect={handleDisconnect} />
       </main>
     );
