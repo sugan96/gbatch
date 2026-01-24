@@ -21,6 +21,19 @@ import {
 import { useSelection } from "@/hooks/useSelection";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { DriveType } from "@/types/downloads";
+import {
+  Folder,
+  File,
+  HardDrive,
+  Users,
+  FolderClosed,
+  RefreshCw,
+  ChevronRight,
+  CornerUpLeft,
+  Download,
+  X,
+  LogOut,
+} from "lucide-react";
 
 interface FileBrowserProps {
   remoteName: string;
@@ -202,46 +215,55 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
   const sharedDrives = sharedDrivesQuery.data ?? [];
 
   return (
-    <div className="flex h-full max-h-full w-full max-w-5xl border rounded-lg overflow-hidden">
+    <div className="flex h-full max-h-full w-full max-w-5xl border rounded-xl overflow-hidden bg-card shadow-sm">
       {/* Sidebar */}
-      <div className="w-48 shrink-0 border-r bg-muted/30 flex flex-col">
-        <div className="p-3 border-b">
-          <h2 className="font-semibold text-sm">Google Drive</h2>
+      <div className="w-52 shrink-0 border-r bg-muted/20 flex flex-col">
+        <div className="p-4 border-b">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+              <HardDrive className="w-4 h-4 text-primary" />
+            </div>
+            <h2 className="font-semibold text-sm">Google Drive</h2>
+          </div>
         </div>
-        <nav className="flex-1 p-2 space-y-1">
+        <nav className="flex-1 p-2 space-y-0.5">
           <button
             onClick={() => setActiveView("my-drive")}
-            className={`w-full text-left px-3 py-2 rounded text-sm transition-colors ${
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
               activeView === "my-drive"
                 ? "bg-primary text-primary-foreground"
-                : "hover:bg-muted"
+                : "hover:bg-muted text-muted-foreground hover:text-foreground"
             }`}
           >
+            <FolderClosed className="w-4 h-4" />
             My Drive
           </button>
           <button
             onClick={() => setActiveView("shared-with-me")}
-            className={`w-full text-left px-3 py-2 rounded text-sm transition-colors ${
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
               activeView === "shared-with-me"
                 ? "bg-primary text-primary-foreground"
-                : "hover:bg-muted"
+                : "hover:bg-muted text-muted-foreground hover:text-foreground"
             }`}
           >
+            <Users className="w-4 h-4" />
             Shared with me
           </button>
           <button
             onClick={() => setActiveView("shared-drives")}
-            className={`w-full text-left px-3 py-2 rounded text-sm transition-colors ${
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
               activeView === "shared-drives"
                 ? "bg-primary text-primary-foreground"
-                : "hover:bg-muted"
+                : "hover:bg-muted text-muted-foreground hover:text-foreground"
             }`}
           >
+            <HardDrive className="w-4 h-4" />
             Shared Drives
           </button>
         </nav>
-        <div className="p-2 border-t">
-          <Button variant="outline" size="sm" onClick={onDisconnect} className="w-full">
+        <div className="p-3 border-t">
+          <Button variant="ghost" size="sm" onClick={onDisconnect} className="w-full justify-start text-muted-foreground hover:text-foreground">
+            <LogOut className="w-4 h-4 mr-2" />
             Disconnect
           </Button>
         </div>
@@ -250,28 +272,28 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
       {/* Main content */}
       <div className="flex-1 flex flex-col">
         {/* Breadcrumb & Toolbar */}
-        <div className="flex items-center justify-between gap-2 p-3 border-b text-sm">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b bg-muted/10">
+          <div className="flex items-center gap-1 min-w-0 flex-1 text-sm">
             {activeView === "shared-drives" && selectedSharedDrive ? (
               <>
-                <Button variant="ghost" size="sm" onClick={backToSharedDrivesList} className="font-medium cursor-pointer">
+                <Button variant="ghost" size="xs" onClick={backToSharedDrivesList} className="font-medium text-muted-foreground hover:text-foreground">
                   Shared Drives
                 </Button>
-                <span className="text-muted-foreground">/</span>
-                <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium cursor-pointer">
+                <ChevronRight className="w-3.5 h-3.5 text-muted-foreground/50" />
+                <Button variant="ghost" size="xs" onClick={navigateToRoot} className="font-medium">
                   {selectedSharedDrive.name}
                 </Button>
                 {pathSegments.map((segment, index) => (
-                  <span key={index} className="flex items-center gap-2">
-                    <span className="text-muted-foreground">/</span>
+                  <span key={index} className="flex items-center gap-1">
+                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground/50" />
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       onClick={() => {
                         const targetPath = pathSegments.slice(0, index + 1).join("/");
                         navigateToPath(targetPath);
                       }}
-                      className="font-medium cursor-pointer"
+                      className="font-medium max-w-[150px] truncate"
                     >
                       {segment}
                     </Button>
@@ -279,23 +301,23 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                 ))}
               </>
             ) : activeView === "shared-drives" ? (
-              <span className="font-medium px-3">Shared Drives</span>
+              <span className="font-semibold px-2">Shared Drives</span>
             ) : (
               <>
-                <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium cursor-pointer">
+                <Button variant="ghost" size="xs" onClick={navigateToRoot} className="font-medium">
                   {getViewLabel()}
                 </Button>
                 {pathSegments.map((segment, index) => (
-                  <span key={index} className="flex items-center gap-2">
-                    <span className="text-muted-foreground">/</span>
+                  <span key={index} className="flex items-center gap-1">
+                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground/50" />
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       onClick={() => {
                         const targetPath = pathSegments.slice(0, index + 1).join("/");
                         navigateToPath(targetPath);
                       }}
-                      className="font-medium cursor-pointer"
+                      className="font-medium max-w-[150px] truncate"
                     >
                       {segment}
                     </Button>
@@ -306,25 +328,15 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
           </div>
           <Button
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             onClick={handleRefresh}
             disabled={isLoading || isLoadingSharedDrives}
             className="shrink-0"
             title="Refresh"
           >
-            <svg
+            <RefreshCw
               className={`w-4 h-4 ${isLoading || isLoadingSharedDrives ? "animate-spin" : ""}`}
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              />
-            </svg>
+            />
           </Button>
         </div>
 
@@ -351,8 +363,9 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                 ))}
               </div>
             ) : sharedDrives.length === 0 ? (
-              <div className="flex items-center justify-center h-full text-muted-foreground">
-                No shared drives available
+              <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
+                <HardDrive className="w-12 h-12 opacity-30" />
+                <p className="text-sm">No shared drives available</p>
               </div>
             ) : (
               <div className="p-4 grid gap-2">
@@ -360,9 +373,11 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                   <button
                     key={drive.id}
                     onClick={() => selectSharedDrive(drive)}
-                    className="flex items-center gap-3 p-3 rounded-lg border hover:bg-muted/50 transition-colors text-left"
+                    className="flex items-center gap-3 p-3 rounded-lg border hover:bg-muted/50 hover:border-primary/30 transition-all text-left group"
                   >
-                    <span className="text-2xl">🗂️</span>
+                    <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
+                      <HardDrive className="w-5 h-5 text-primary" />
+                    </div>
                     <span className="font-medium">{drive.name}</span>
                   </button>
                 ))}
@@ -399,11 +414,13 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
               <TableBody>
                 {currentPath && (
                   <TableRow
-                    className="cursor-pointer hover:bg-muted/50"
+                    className="cursor-pointer hover:bg-muted/50 transition-colors"
                     onClick={navigateUp}
                   >
                     <TableCell></TableCell>
-                    <TableCell className="text-lg">↩</TableCell>
+                    <TableCell>
+                      <CornerUpLeft className="w-4 h-4 text-muted-foreground" />
+                    </TableCell>
                     <TableCell className="text-muted-foreground">..</TableCell>
                     <TableCell></TableCell>
                     <TableCell></TableCell>
@@ -413,8 +430,8 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                   <TableRow
                     key={file.Path || file.Name}
                     className={`${file.IsDir ? "cursor-pointer" : ""} ${
-                      selection.isSelected(file) ? "bg-primary/10" : ""
-                    } hover:bg-muted/50`}
+                      selection.isSelected(file) ? "bg-primary/5" : ""
+                    } hover:bg-muted/50 transition-colors`}
                     onClick={() => file.IsDir && navigateToFolder(file.Name)}
                   >
                     <TableCell onClick={(e) => e.stopPropagation()}>
@@ -424,24 +441,33 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
                         aria-label={`Select ${file.Name}`}
                       />
                     </TableCell>
-                    <TableCell className="text-lg">
-                      {file.IsDir ? "📁" : "📄"}
+                    <TableCell>
+                      {file.IsDir ? (
+                        <Folder className="w-4 h-4 text-primary" />
+                      ) : (
+                        <File className="w-4 h-4 text-muted-foreground" />
+                      )}
                     </TableCell>
                     <TableCell className="font-medium">{file.Name}</TableCell>
-                    <TableCell className="text-right text-muted-foreground">
+                    <TableCell className="text-right text-muted-foreground tabular-nums">
                       {formatBytes(file.Size)}
                     </TableCell>
-                    <TableCell className="text-right text-muted-foreground">
+                    <TableCell className="text-right text-muted-foreground tabular-nums">
                       {formatDate(file.ModTime)}
                     </TableCell>
                   </TableRow>
                 ))}
                 {files.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                      {activeView === "shared-with-me"
-                        ? "No files shared with you"
-                        : "This folder is empty"}
+                    <TableCell colSpan={5} className="text-center py-12">
+                      <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                        <Folder className="w-10 h-10 opacity-30" />
+                        <p className="text-sm">
+                          {activeView === "shared-with-me"
+                            ? "No files shared with you"
+                            : "This folder is empty"}
+                        </p>
+                      </div>
                     </TableCell>
                   </TableRow>
                 )}
@@ -452,20 +478,22 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
 
         {/* Selection action bar */}
         {selection.selectedCount > 0 && (
-          <div className="border-t bg-muted/50 p-3 flex items-center justify-between">
-            <span className="text-sm">
+          <div className="border-t bg-primary/5 p-3 flex items-center justify-between">
+            <span className="text-sm font-medium">
               {selection.selectedCount} item{selection.selectedCount !== 1 ? "s" : ""} selected
               {selection.totalSelectedSize > 0 && (
-                <span className="text-muted-foreground ml-2">
+                <span className="text-muted-foreground font-normal ml-2">
                   ({formatBytes(selection.totalSelectedSize)})
                 </span>
               )}
             </span>
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={selection.clearSelection}>
+              <Button variant="ghost" size="sm" onClick={selection.clearSelection}>
+                <X className="w-4 h-4 mr-1" />
                 Cancel
               </Button>
               <Button size="sm" onClick={handleDownload}>
+                <Download className="w-4 h-4 mr-1" />
                 Download
               </Button>
             </div>
