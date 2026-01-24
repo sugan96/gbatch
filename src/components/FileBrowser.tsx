@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -9,14 +9,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { SharedDrive } from "@/rclone";
 import {
-  listFiles,
-  listSharedDrives,
-  listSharedDriveFiles,
-  listSharedWithMe,
-  DriveFile,
-  SharedDrive,
-} from "@/rclone";
+  useMyDriveFiles,
+  useSharedWithMeFiles,
+  useSharedDriveFiles,
+  useSharedDrives,
+  useInvalidateCurrentView,
+} from "@/hooks/useDriveQueries";
 
 interface FileBrowserProps {
   remoteName: string;
@@ -24,6 +24,11 @@ interface FileBrowserProps {
 }
 
 type DriveView = "my-drive" | "shared-with-me" | "shared-drives";
+
+interface ViewState {
+  path: string;
+  selectedSharedDrive: SharedDrive | null;
+}
 
 const formatBytes = (bytes: number): string => {
   if (bytes === 0) return "—";
@@ -43,99 +48,100 @@ const formatDate = (isoDate: string): string => {
 };
 
 export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
-  const [files, setFiles] = useState<DriveFile[]>([]);
-  const [currentPath, setCurrentPath] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const [activeView, setActiveView] = useState<DriveView>("my-drive");
-  const [sharedDrives, setSharedDrives] = useState<SharedDrive[]>([]);
-  const [selectedSharedDrive, setSelectedSharedDrive] = useState<SharedDrive | null>(null);
-  const [isLoadingSharedDrives, setIsLoadingSharedDrives] = useState(false);
 
-  const loadFiles = async (path: string) => {
-    setIsLoading(true);
-    setError(null);
+  // Per-view navigation state preservation
+  const [viewStates, setViewStates] = useState<Record<DriveView, ViewState>>({
+    "my-drive": { path: "", selectedSharedDrive: null },
+    "shared-with-me": { path: "", selectedSharedDrive: null },
+    "shared-drives": { path: "", selectedSharedDrive: null },
+  });
 
-    try {
-      let result: DriveFile[];
+  const currentViewState = viewStates[activeView];
+  const currentPath = currentViewState.path;
+  const selectedSharedDrive = currentViewState.selectedSharedDrive;
 
-      if (activeView === "shared-with-me") {
-        result = await listSharedWithMe(remoteName, path);
-      } else if (selectedSharedDrive) {
-        result = await listSharedDriveFiles(remoteName, selectedSharedDrive.id, path);
+  const updateViewState = (updates: Partial<ViewState>) => {
+    setViewStates((prev) => ({
+      ...prev,
+      [activeView]: { ...prev[activeView], ...updates },
+    }));
+  };
+
+  // Query hooks
+  const myDriveQuery = useMyDriveFiles(
+    remoteName,
+    activeView === "my-drive" ? currentPath : ""
+  );
+  const sharedWithMeQuery = useSharedWithMeFiles(
+    remoteName,
+    activeView === "shared-with-me" ? currentPath : ""
+  );
+  const sharedDriveFilesQuery = useSharedDriveFiles(
+    remoteName,
+    activeView === "shared-drives" ? selectedSharedDrive?.id ?? null : null,
+    activeView === "shared-drives" ? currentPath : ""
+  );
+  const sharedDrivesQuery = useSharedDrives(remoteName);
+
+  const invalidate = useInvalidateCurrentView();
+
+  // Get current query based on active view
+  const getCurrentQuery = () => {
+    if (activeView === "my-drive") return myDriveQuery;
+    if (activeView === "shared-with-me") return sharedWithMeQuery;
+    if (activeView === "shared-drives" && selectedSharedDrive)
+      return sharedDriveFilesQuery;
+    return null;
+  };
+
+  const currentQuery = getCurrentQuery();
+  const files = currentQuery?.data ?? [];
+  const isLoading = currentQuery?.isLoading ?? false;
+  const error = currentQuery?.error ? String(currentQuery.error) : null;
+
+  const handleRefresh = () => {
+    if (activeView === "my-drive") {
+      invalidate.invalidateMyDrive(remoteName, currentPath);
+    } else if (activeView === "shared-with-me") {
+      invalidate.invalidateSharedWithMe(remoteName, currentPath);
+    } else if (activeView === "shared-drives") {
+      if (selectedSharedDrive) {
+        invalidate.invalidateSharedDriveFiles(
+          remoteName,
+          selectedSharedDrive.id,
+          currentPath
+        );
       } else {
-        result = await listFiles(remoteName, path);
+        invalidate.invalidateSharedDrives(remoteName);
       }
-
-      const sorted = [...result].sort((a, b) => {
-        if (a.IsDir !== b.IsDir) return a.IsDir ? -1 : 1;
-        return a.Name.localeCompare(b.Name);
-      });
-      setFiles(sorted);
-      setCurrentPath(path);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setIsLoading(false);
     }
   };
-
-  const loadSharedDrives = async () => {
-    setIsLoadingSharedDrives(true);
-    setError(null);
-
-    try {
-      const drives = await listSharedDrives(remoteName);
-      setSharedDrives(drives);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setIsLoadingSharedDrives(false);
-    }
-  };
-
-  useEffect(() => {
-    setSelectedSharedDrive(null);
-    setCurrentPath("");
-    setFiles([]);
-
-    if (activeView === "my-drive" || activeView === "shared-with-me") {
-      loadFiles("");
-    } else {
-      loadSharedDrives();
-    }
-  }, [activeView, remoteName]);
-
-  useEffect(() => {
-    if (selectedSharedDrive) {
-      loadFiles("");
-    }
-  }, [selectedSharedDrive]);
 
   const navigateToFolder = (folderName: string) => {
     const newPath = currentPath ? `${currentPath}/${folderName}` : folderName;
-    loadFiles(newPath);
+    updateViewState({ path: newPath });
   };
 
   const navigateUp = () => {
     const parentPath = currentPath.split("/").slice(0, -1).join("/");
-    loadFiles(parentPath);
+    updateViewState({ path: parentPath });
   };
 
   const navigateToRoot = () => {
-    loadFiles("");
+    updateViewState({ path: "" });
+  };
+
+  const navigateToPath = (targetPath: string) => {
+    updateViewState({ path: targetPath });
   };
 
   const selectSharedDrive = (drive: SharedDrive) => {
-    setSelectedSharedDrive(drive);
-    setCurrentPath("");
+    updateViewState({ selectedSharedDrive: drive, path: "" });
   };
 
   const backToSharedDrivesList = () => {
-    setSelectedSharedDrive(null);
-    setFiles([]);
-    setCurrentPath("");
+    updateViewState({ selectedSharedDrive: null, path: "" });
   };
 
   const pathSegments = currentPath ? currentPath.split("/") : [];
@@ -150,6 +156,9 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
         return "Shared Drives";
     }
   };
+
+  const isLoadingSharedDrives = sharedDrivesQuery.isLoading;
+  const sharedDrives = sharedDrivesQuery.data ?? [];
 
   return (
     <div className="flex h-full max-h-full w-full max-w-5xl border rounded-lg overflow-hidden">
@@ -199,65 +208,89 @@ export const FileBrowser = ({ remoteName, onDisconnect }: FileBrowserProps) => {
 
       {/* Main content */}
       <div className="flex-1 flex flex-col">
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-2 p-3 border-b text-sm">
-          {activeView === "shared-drives" && selectedSharedDrive ? (
-            <>
-              <Button variant="ghost" size="sm" onClick={backToSharedDrivesList} className="font-medium cursor-pointer">
-                Shared Drives
-              </Button>
-              <span className="text-muted-foreground">/</span>
-              <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium cursor-pointer">
-                {selectedSharedDrive.name}
-              </Button>
-              {pathSegments.map((segment, index) => (
-                <span key={index} className="flex items-center gap-2">
-                  <span className="text-muted-foreground">/</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      const targetPath = pathSegments.slice(0, index + 1).join("/");
-                      loadFiles(targetPath);
-                    }}
-                    className="font-medium cursor-pointer"
-                  >
-                    {segment}
-                  </Button>
-                </span>
-              ))}
-            </>
-          ) : activeView === "shared-drives" ? (
-            <span className="font-medium px-3">Shared Drives</span>
-          ) : (
-            <>
-              <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium cursor-pointer">
-                {getViewLabel()}
-              </Button>
-              {pathSegments.map((segment, index) => (
-                <span key={index} className="flex items-center gap-2">
-                  <span className="text-muted-foreground">/</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      const targetPath = pathSegments.slice(0, index + 1).join("/");
-                      loadFiles(targetPath);
-                    }}
-                    className="font-medium cursor-pointer"
-                  >
-                    {segment}
-                  </Button>
-                </span>
-              ))}
-            </>
-          )}
+        {/* Breadcrumb & Toolbar */}
+        <div className="flex items-center justify-between gap-2 p-3 border-b text-sm">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {activeView === "shared-drives" && selectedSharedDrive ? (
+              <>
+                <Button variant="ghost" size="sm" onClick={backToSharedDrivesList} className="font-medium cursor-pointer">
+                  Shared Drives
+                </Button>
+                <span className="text-muted-foreground">/</span>
+                <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium cursor-pointer">
+                  {selectedSharedDrive.name}
+                </Button>
+                {pathSegments.map((segment, index) => (
+                  <span key={index} className="flex items-center gap-2">
+                    <span className="text-muted-foreground">/</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        const targetPath = pathSegments.slice(0, index + 1).join("/");
+                        navigateToPath(targetPath);
+                      }}
+                      className="font-medium cursor-pointer"
+                    >
+                      {segment}
+                    </Button>
+                  </span>
+                ))}
+              </>
+            ) : activeView === "shared-drives" ? (
+              <span className="font-medium px-3">Shared Drives</span>
+            ) : (
+              <>
+                <Button variant="ghost" size="sm" onClick={navigateToRoot} className="font-medium cursor-pointer">
+                  {getViewLabel()}
+                </Button>
+                {pathSegments.map((segment, index) => (
+                  <span key={index} className="flex items-center gap-2">
+                    <span className="text-muted-foreground">/</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        const targetPath = pathSegments.slice(0, index + 1).join("/");
+                        navigateToPath(targetPath);
+                      }}
+                      className="font-medium cursor-pointer"
+                    >
+                      {segment}
+                    </Button>
+                  </span>
+                ))}
+              </>
+            )}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleRefresh}
+            disabled={isLoading || isLoadingSharedDrives}
+            className="shrink-0"
+            title="Refresh"
+          >
+            <svg
+              className={`w-4 h-4 ${isLoading || isLoadingSharedDrives ? "animate-spin" : ""}`}
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              />
+            </svg>
+          </Button>
         </div>
 
         {error && (
           <div className="p-3 text-sm text-destructive bg-destructive/10 flex items-center gap-2">
             {error}
-            <Button variant="link" size="sm" onClick={() => loadFiles(currentPath)}>
+            <Button variant="link" size="sm" onClick={handleRefresh}>
               Retry
             </Button>
           </div>
