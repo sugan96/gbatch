@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{if .OK}}Connected{{else}}Connection Failed{{end}} - GBatch</title>
+    <style>
+        :root {
+            --bg-primary: #ffffff;
+            --bg-secondary: #f8fafc;
+            --text-primary: #0f172a;
+            --text-secondary: #64748b;
+            --accent: #3b82f6;
+            --accent-hover: #2563eb;
+            --success: #22c55e;
+            --success-bg: #dcfce7;
+            --error: #ef4444;
+            --error-bg: #fee2e2;
+            --border: #e2e8f0;
+            --shadow: rgba(0, 0, 0, 0.1);
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg-primary: #0f172a;
+                --bg-secondary: #1e293b;
+                --text-primary: #f1f5f9;
+                --text-secondary: #94a3b8;
+                --accent: #60a5fa;
+                --accent-hover: #3b82f6;
+                --success: #4ade80;
+                --success-bg: #14532d;
+                --error: #f87171;
+                --error-bg: #450a0a;
+                --border: #334155;
+                --shadow: rgba(0, 0, 0, 0.3);
+            }
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            line-height: 1.6;
+        }
+
+        .container {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 48px;
+            max-width: 440px;
+            width: 100%;
+            text-align: center;
+            box-shadow: 0 4px 24px var(--shadow);
+        }
+
+        .icon {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 24px;
+            font-size: 40px;
+        }
+
+        .icon.success {
+            background: var(--success-bg);
+            color: var(--success);
+        }
+
+        .icon.error {
+            background: var(--error-bg);
+            color: var(--error);
+        }
+
+        .logo {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            margin-bottom: 8px;
+        }
+
+        h1 {
+            font-size: 28px;
+            font-weight: 700;
+            margin-bottom: 12px;
+            color: var(--text-primary);
+        }
+
+        .message {
+            font-size: 16px;
+            color: var(--text-secondary);
+            margin-bottom: 32px;
+        }
+
+        .details {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 24px;
+            font-size: 14px;
+            color: var(--text-secondary);
+            text-align: left;
+        }
+
+        .details code {
+            background: var(--bg-secondary);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'SF Mono', Monaco, 'Courier New', monospace;
+            font-size: 13px;
+            color: var(--text-primary);
+        }
+
+        .cta {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--accent);
+            color: white;
+            text-decoration: none;
+            padding: 14px 28px;
+            border-radius: 10px;
+            font-weight: 600;
+            font-size: 15px;
+            transition: background 0.2s ease;
+            cursor: pointer;
+            border: none;
+        }
+
+        .cta:hover {
+            background: var(--accent-hover);
+        }
+
+        .cta svg {
+            width: 18px;
+            height: 18px;
+        }
+
+        .footer {
+            margin-top: 32px;
+            font-size: 13px;
+            color: var(--text-secondary);
+        }
+
+        .footer a {
+            color: var(--accent);
+            text-decoration: none;
+        }
+
+        .footer a:hover {
+            text-decoration: underline;
+        }
+
+        .checkmark {
+            stroke-dasharray: 50;
+            stroke-dashoffset: 50;
+            animation: checkmark 0.6s ease-out 0.2s forwards;
+        }
+
+        @keyframes checkmark {
+            to {
+                stroke-dashoffset: 0;
+            }
+        }
+
+        .circle {
+            stroke-dasharray: 200;
+            stroke-dashoffset: 200;
+            animation: circle 0.6s ease-out forwards;
+        }
+
+        @keyframes circle {
+            to {
+                stroke-dashoffset: 0;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="logo">GBatch</div>
+
+        {{if .OK}}
+        <div class="icon success">
+            <svg viewBox="0 0 52 52" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle class="circle" cx="26" cy="26" r="24" stroke="currentColor" stroke-width="3" fill="none"/>
+                <path class="checkmark" d="M14 27l8 8 16-16" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </div>
+
+        <h1>Successfully Connected</h1>
+        <p class="message">Your Google Drive account has been linked to GBatch. You can now close this window and return to the app.</p>
+
+        <button class="cta" onclick="window.close()">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6L6 18M6 6l12 12"/>
+            </svg>
+            Close Window
+        </button>
+        {{else}}
+        <div class="icon error">
+            <svg viewBox="0 0 52 52" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle class="circle" cx="26" cy="26" r="24" stroke="currentColor" stroke-width="3" fill="none"/>
+                <path d="M18 18l16 16M34 18L18 34" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/>
+            </svg>
+        </div>
+
+        <h1>Connection Failed</h1>
+        <p class="message">We couldn't connect to your Google Drive account. Please try again from the app.</p>
+
+        {{if .Code}}
+        <div class="details">
+            <strong>Error:</strong> <code>{{.Code}}</code>
+            {{if .Description}}<br><br>{{.Description}}{{end}}
+        </div>
+        {{end}}
+
+        <button class="cta" onclick="window.close()">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12h18M3 12l6-6M3 12l6 6"/>
+            </svg>
+            Return to App
+        </button>
+
+        {{if .HelpURL}}
+        <p class="footer">
+            Need help? <a href="{{.HelpURL}}" target="_blank">View troubleshooting guide</a>
+        </p>
+        {{end}}
+        {{end}}
+
+        <p class="footer" style="margin-top: 24px; opacity: 0.7;">
+            This window can be safely closed
+        </p>
+    </div>
+
+    <script>
+        // Auto-focus the window
+        window.focus();
+
+        // Try to close the window after success (some browsers block this)
+        {{if .OK}}
+        setTimeout(function() {
+            // Visual feedback that they can close
+            document.querySelector('.message').innerHTML += '<br><br><em>You may close this tab now.</em>';
+        }, 3000);
+        {{end}}
+    </script>
+</body>
+</html>

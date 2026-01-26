@@ -523,6 +523,23 @@ async fn kill_stale_rclone_auth_processes() {
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 }
 
+/// Embedded OAuth success page template
+const OAUTH_TEMPLATE: &str = include_str!("../resources/oauth-success.html");
+
+/// Get or create the OAuth template file path
+fn get_oauth_template_path() -> Result<PathBuf, RcloneError> {
+    let rclone_dir = get_rclone_dir()?;
+    let template_path = rclone_dir.join("oauth-template.html");
+
+    // Write the template if it doesn't exist or update it
+    if let Err(e) = std::fs::write(&template_path, OAUTH_TEMPLATE) {
+        error!("Failed to write OAuth template: {}", e);
+        return Err(RcloneError::Io(e));
+    }
+
+    Ok(template_path)
+}
+
 /// Create a Google Drive remote with browser-based OAuth
 #[tauri::command]
 async fn create_gdrive_remote(remote_name: String) -> Result<RemoteInfo, RcloneError> {
@@ -530,16 +547,52 @@ async fn create_gdrive_remote(remote_name: String) -> Result<RemoteInfo, RcloneE
     kill_stale_rclone_auth_processes().await;
 
     let binary_path = ensure_rclone_exists()?;
+    let template_path = get_oauth_template_path()?;
 
-    let output = Command::new(&binary_path)
-        .args(["config", "create", &remote_name, "drive"])
+    info!("Starting OAuth flow with custom template: {:?}", template_path);
+
+    // Step 1: Run rclone authorize with custom template to get the token
+    let auth_output = Command::new(&binary_path)
+        .args([
+            "authorize",
+            "drive",
+            "--template",
+            template_path.to_str().unwrap_or(""),
+        ])
         .output()
         .await
         .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
 
-    if !output.status.success() {
+    if !auth_output.status.success() {
         return Err(RcloneError::ExecutionFailed(
-            String::from_utf8_lossy(&output.stderr).to_string(),
+            String::from_utf8_lossy(&auth_output.stderr).to_string(),
+        ));
+    }
+
+    // Parse the token from stdout - rclone outputs it as a JSON blob between markers
+    let stdout = String::from_utf8_lossy(&auth_output.stdout);
+    let token = extract_token_from_output(&stdout).ok_or_else(|| {
+        RcloneError::ExecutionFailed("Failed to extract token from authorization output".to_string())
+    })?;
+
+    info!("Successfully obtained OAuth token, creating remote config");
+
+    // Step 2: Create the remote with the obtained token
+    let create_output = Command::new(&binary_path)
+        .args([
+            "config",
+            "create",
+            &remote_name,
+            "drive",
+            &format!("token={}", token),
+        ])
+        .output()
+        .await
+        .map_err(|e| RcloneError::ExecutionFailed(e.to_string()))?;
+
+    if !create_output.status.success() {
+        return Err(RcloneError::ExecutionFailed(
+            String::from_utf8_lossy(&create_output.stderr).to_string(),
         ));
     }
 
@@ -560,6 +613,30 @@ async fn create_gdrive_remote(remote_name: String) -> Result<RemoteInfo, RcloneE
         name: remote_name,
         remote_type: Some("drive".to_string()),
     })
+}
+
+/// Extract the OAuth token JSON from rclone authorize output
+fn extract_token_from_output(output: &str) -> Option<String> {
+    // rclone outputs the token between these markers:
+    // Paste the following into your remote machine --->
+    // {"access_token":"...","token_type":"Bearer","refresh_token":"...","expiry":"..."}
+    // <---End paste
+
+    let start_marker = "Paste the following into your remote machine --->";
+    let end_marker = "<---End paste";
+
+    if let Some(start_idx) = output.find(start_marker) {
+        let after_start = &output[start_idx + start_marker.len()..];
+        if let Some(end_idx) = after_start.find(end_marker) {
+            let token_part = after_start[..end_idx].trim();
+            // The token is a JSON object, validate it starts with {
+            if token_part.starts_with('{') && token_part.ends_with('}') {
+                return Some(token_part.to_string());
+            }
+        }
+    }
+
+    None
 }
 
 /// List files in a remote path
