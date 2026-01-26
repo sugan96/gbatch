@@ -467,9 +467,68 @@ async fn list_remotes() -> Result<Vec<String>, RcloneError> {
     Ok(remotes)
 }
 
+/// Kill any rclone processes using the OAuth callback port (53682)
+/// This prevents "address already in use" errors from stale auth sessions
+async fn kill_stale_rclone_auth_processes() {
+    const OAUTH_PORT: u16 = 53682;
+
+    #[cfg(unix)]
+    {
+        // Use lsof to find processes using the OAuth port
+        if let Ok(output) = Command::new("lsof")
+            .args(["-t", "-i", &format!(":{}", OAUTH_PORT)])
+            .output()
+            .await
+        {
+            if output.status.success() {
+                let pids = String::from_utf8_lossy(&output.stdout);
+                for pid_str in pids.lines() {
+                    if let Ok(pid) = pid_str.trim().parse::<i32>() {
+                        info!("Killing stale rclone auth process on port {}: PID {}", OAUTH_PORT, pid);
+                        let _ = Command::new("kill").arg(pid.to_string()).output().await;
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        // Use netstat to find processes and taskkill to terminate them
+        if let Ok(output) = Command::new("netstat")
+            .args(["-ano"])
+            .output()
+            .await
+        {
+            if output.status.success() {
+                let output_str = String::from_utf8_lossy(&output.stdout);
+                for line in output_str.lines() {
+                    if line.contains(&format!(":{}", OAUTH_PORT)) && line.contains("LISTENING") {
+                        if let Some(pid_str) = line.split_whitespace().last() {
+                            if let Ok(pid) = pid_str.parse::<u32>() {
+                                info!("Killing stale rclone auth process on port {}: PID {}", OAUTH_PORT, pid);
+                                let _ = Command::new("taskkill")
+                                    .args(["/F", "/PID", &pid.to_string()])
+                                    .output()
+                                    .await;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Give the OS a moment to release the port
+    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+}
+
 /// Create a Google Drive remote with browser-based OAuth
 #[tauri::command]
 async fn create_gdrive_remote(remote_name: String) -> Result<RemoteInfo, RcloneError> {
+    // Kill any stale rclone processes that might be holding the OAuth port
+    kill_stale_rclone_auth_processes().await;
+
     let binary_path = ensure_rclone_exists()?;
 
     let output = Command::new(&binary_path)
